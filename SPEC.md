@@ -2,23 +2,40 @@
 
 ## Events
 
-_Write: what an event is, what it contains, and what "accepted" means._
+> Draft for Week 1. Review it and rewrite it in your own words.
+
+An event is something that happened in the sender's system, such as `payment.succeeded`.
+
+- **Contains:** a `type` (non-empty text) and a `payload` (a JSON object).
+- **Sent with:** `POST /events`.
+- **Accepted** means the event and all of its deliveries are saved in Postgres. Only then does the API reply `202 Accepted` with the event id.
+- **Invalid body:** the API replies `400` and saves nothing.
 
 ## Endpoints (receivers)
 
-_Write: what a customer endpoint is and what is configured for each one._
+A customer URL that receives events.
+
+- **Configured with:** a `url` and the list of `event_types` it subscribes to.
+- **Created by:** SQL for now. There is no API for endpoints yet.
 
 ## Deliveries and attempts
 
-_Write: how an event, a delivery and an attempt relate to each other._
+- **Delivery:** one event going to one endpoint. An event gets one delivery per subscribed endpoint.
+- **Tracked per delivery:** a `status` and an `attempt_count`.
+- **Attempt:** one try at sending a delivery. Sending starts with the worker; until then `attempt_count` stays at 0.
 
 ## Invariants
 
-_Write: the statements that must always be true, even after a crash._
+1. An accepted event is never lost.
+2. An event is saved together with its deliveries, in one transaction, or not at all.
+3. An event and endpoint pair has at most one delivery.
+4. Subscriptions are matched when the event is accepted. Endpoints added later do not receive earlier events.
 
 ## Delivery state machine
 
-_Write: every state, every allowed transition, and what triggers each one._
+States: `pending`, `delivered`, `failed`. Every delivery starts as `pending`.
+
+TBD: the transitions, added with the worker.
 
 ## Retry policy (backoff and jitter)
 
