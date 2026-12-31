@@ -2,25 +2,27 @@ import request from 'supertest';
 import { afterAll, beforeEach, expect, test } from 'vitest';
 import { createApp } from '../src/app.js';
 import { getPool } from '../src/db.js';
+import { addEndpoint, resetDb } from './helpers/db.js';
 
-const app = createApp();
+// Records what the route asks to queue, instead of using Redis.
+let queued: string[][] = [];
+let failQueueing = false;
+const app = createApp({
+  enqueueDeliveries: async (deliveryIds) => {
+    if (failQueueing) throw new Error('Redis is down');
+    queued.push(deliveryIds);
+  },
+});
 
-// Empties these tables in the database DATABASE_URL points to.
 beforeEach(async () => {
-  await getPool().query('TRUNCATE deliveries, events, endpoints');
+  await resetDb();
+  queued = [];
+  failQueueing = false;
 });
 
 afterAll(async () => {
   await getPool().end();
 });
-
-async function addEndpoint(url: string, eventTypes: string[]) {
-  const result = await getPool().query<{ id: string }>(
-    'INSERT INTO endpoints (url, event_types) VALUES ($1, $2) RETURNING id',
-    [url, eventTypes],
-  );
-  return result.rows[0]!.id;
-}
 
 test('creates one delivery per subscribed endpoint', async () => {
   const a = await addEndpoint('http://a.test', ['payment.succeeded']);
@@ -37,7 +39,7 @@ test('creates one delivery per subscribed endpoint', async () => {
   expect(events.rows).toEqual([{ id: response.body.id }]);
 
   const deliveries = await getPool().query(
-    'SELECT event_id, endpoint_id, status, attempt_count FROM deliveries',
+    'SELECT id, event_id, endpoint_id, status, attempt_count FROM deliveries',
   );
   const expected = {
     event_id: response.body.id,
@@ -47,10 +49,31 @@ test('creates one delivery per subscribed endpoint', async () => {
   expect(deliveries.rows).toHaveLength(2);
   expect(deliveries.rows).toEqual(
     expect.arrayContaining([
-      { ...expected, endpoint_id: a },
-      { ...expected, endpoint_id: b },
+      { ...expected, id: expect.any(String), endpoint_id: a },
+      { ...expected, id: expect.any(String), endpoint_id: b },
     ]),
   );
+
+  // Every saved delivery is queued, in one call.
+  const ids = deliveries.rows.map((row) => row.id as string);
+  expect(queued).toHaveLength(1);
+  expect(queued[0]!.toSorted()).toEqual(ids.toSorted());
+});
+
+test('the event is still accepted when queueing fails', async () => {
+  await addEndpoint('http://a.test', ['payment.succeeded']);
+  failQueueing = true;
+
+  const response = await request(app)
+    .post('/events')
+    .send({ type: 'payment.succeeded', payload: {} });
+
+  expect(response.status).toBe(202);
+  const deliveries = await getPool().query(
+    'SELECT status FROM deliveries WHERE event_id = $1',
+    [response.body.id],
+  );
+  expect(deliveries.rows).toEqual([{ status: 'pending' }]);
 });
 
 test('saves an event with no subscribers and creates no deliveries', async () => {

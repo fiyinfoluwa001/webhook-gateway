@@ -22,7 +22,10 @@ A customer URL that receives events.
 
 - **Delivery:** one event going to one endpoint. An event gets one delivery per subscribed endpoint.
 - **Tracked per delivery:** a `status` and an `attempt_count`.
-- **Attempt:** one try at sending a delivery. Sending starts with the worker; until then `attempt_count` stays at 0.
+- **Attempt:** one try at sending a delivery. Each attempt adds 1 to `attempt_count`.
+- **How it is sent:** after the event is saved, each delivery is put on a queue, with the delivery id as the job id. A worker takes the job and sends one `POST` to the endpoint URL with the JSON body `{ "id": <event id>, "type": ..., "payload": ... }`.
+- **Timeout:** 10 seconds per attempt. A chosen value, not a measured one.
+- **Queueing fails** (for example, Redis is down): the event is still accepted, and its deliveries stay `pending`. Nothing queues them again yet.
 
 ## Invariants
 
@@ -35,7 +38,12 @@ A customer URL that receives events.
 
 States: `pending`, `delivered`, `failed`. Every delivery starts as `pending`.
 
-TBD: the transitions, added with the worker.
+| From      | To          | When                                                                   |
+| --------- | ----------- | ---------------------------------------------------------------------- |
+| `pending` | `delivered` | The endpoint answers with a 2xx status.                                |
+| `pending` | `failed`    | Any other status (including a redirect), a timeout or a network error. |
+
+`delivered` and `failed` are final for now: a delivery is never sent twice. Retries arrive with the retry policy.
 
 ## Retry policy (backoff and jitter)
 
